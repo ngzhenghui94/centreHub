@@ -1,6 +1,6 @@
 # CentreHub design
 
-Status: proposed for approval. No application code has been created.
+Status: implementation authorized on 2026-11-17. See `../../verification.md` for build evidence and remaining runtime blockers.
 
 ## Intent and agreed choices
 
@@ -8,10 +8,10 @@ Build a native iPhone app for chatting with Codex CLI and Claude Code running on
 
 The purpose is to leave the desk without losing access to the same projects, conversation context, tools, or approval decisions. The phone is a client; execution stays on the Mac. Existing provider authentication stays on the Mac.
 
-## Current evidence
+## Design-time evidence (before implementation)
 
 - The CentreHub directory was empty and is not a Git repository.
-- This Mac reports hostname `mAir5`. Codex CLI, Claude Code, Node, Tailscale, Xcode 27.2, and XcodeGen are installed. Their presence does not establish authentication, connectivity, signing readiness, or running service health.
+- Codex CLI, Claude Code, Node, Tailscale, Xcode 27.2, and XcodeGen are installed. Their presence does not establish authentication, connectivity, signing readiness, or running service health.
 - Installed Codex CLI exposes an app-server, a shared-daemon proxy, session resume, and message queue commands. The app-server interface is marked experimental.
 - Installed Claude Code exposes streaming JSON input/output, permission handling by a host, saved-session resume, background sessions, session enumeration, and terminal attachment. Its help explicitly warns that resuming an already-running session in the background can create a copy.
 - Anthropic documents live Remote Control through Claude's own web/mobile clients. That is not evidence of a supported custom-client transport.
@@ -83,7 +83,7 @@ Preserve active sessions and unrelated repository work during development and de
 3. Verify an existing saved session resumes without changing its identity. Verify active attachment independently for each provider; where unavailable, test the explicit handoff path and report the limitation.
 4. Build the iOS app, run a simulator smoke test, and check onboarding, chat, long/code messages, offline/reconnect, approvals, and accessibility sizing. Physical-device installation and cellular operation require a connected device and working signing/network setup; report their actual state.
 5. Build and install the Mac companion in `/Applications`, launch the installed bundle, and verify its changed paths. Do not report completion if build, install, or launch is blocked.
-6. After implementation and verification, commit only task files and push to remote `main` when a repository/remote is configured. This folder currently has neither. Do not invent a remote or publish private code to a new public repository. Report any Git delivery blocker explicitly.
+6. After implementation and verification, commit only task files and push to remote `main` when a repository/remote is configured. At design time this folder had neither; implementation authorization later included creating a private repository. Do not publish private code to a new public repository. Report any Git delivery blocker explicitly.
 
 ## Outside the first release
 

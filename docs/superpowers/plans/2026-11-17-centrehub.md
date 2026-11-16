@@ -34,11 +34,11 @@
 
 **Interfaces:** Produces versioned JSON API documented in `docs/api.md`; exports a testable server factory and provider interfaces. Native clients consume that exact contract. Runtime: loopback port 19783 by default; private state directory in Application Support; admin token file restricted to user, never printed.
 
-- [ ] Write and run failing tests for unauthenticated access, pair confirmation/expiry/revocation, enrollment and symlink boundaries, deduplication/conflicting retries, restart uncertainty, approvals, cancellation, attachment limits and recovery cursor.
-- [ ] Implement durable atomic state, authenticated API, bounded event replay/snapshots, enrollment, uploads and explicit ownership/handoff. No automatic ambiguous resubmission.
-- [ ] Implement installed Codex app-server JSON-RPC and official Claude SDK adapters with live text, tool events, approvals/questions, cancellation, history, saved-session continuation and model selection where supported. Probe shared-daemon attachment read-only; fall back to clearly labeled handoff if unverified.
-- [ ] Run typecheck and full tests; add a bounded opt-in live provider smoke script using only a disposable enrolled project. Document API with concrete field names and endpoint responses.
-- [ ] Commit task files and review the diff for security and spec coverage.
+- [x] Write and run failing tests for unauthenticated access, pair confirmation/expiry/revocation, enrollment and symlink boundaries, deduplication/conflicting retries, restart uncertainty, approvals, cancellation, attachment limits and recovery cursor.
+- [x] Implement durable atomic state, authenticated API, bounded event replay/snapshots, enrollment, uploads and explicit ownership/handoff. No automatic ambiguous resubmission.
+- [x] Implement installed Codex app-server JSON-RPC and official Claude SDK adapters with live text, tool events, approvals/questions, cancellation, history, saved-session continuation and model selection where supported. Probe shared-daemon attachment read-only; fall back to clearly labeled handoff if unverified.
+- [x] Run typecheck and full tests; add a bounded opt-in live provider smoke script using only a disposable enrolled project. Document API with concrete field names and endpoint responses.
+- [x] Commit task files and review the diff for security and spec coverage.
 
 ### Task 2: Native clients and Mac lifecycle
 
@@ -46,12 +46,12 @@
 
 **Interfaces:** Consumes `docs/api.md`. Mac launches bridge Node entry with explicit executable paths and private state path; native shared client uses URLSession and Keychain. Phone requires HTTPS; Mac's admin connection is loopback only.
 
-- [ ] Write small native tests for URL validation, response decoding, reconnect/dedup state and stale approval gating; confirm failures before implementation.
-- [ ] Implement project/conversation search, creation, reopen/rename/hide, streamed chat, code/Markdown, copy, tools/diffs, model selection, attachments, cancel, questions/approvals, cached offline state and reconnection.
-- [ ] Implement manual pairing with short-lived code, Mac confirmation, Keychain device credentials, device revocation, and native Mac chat through the same coordinator.
-- [ ] Implement Mac menu-bar companion and settings: runtime availability, start/stop bridge with active-work warning, project enrollment, pairing and private endpoint instructions/status. No silent system sleep or Tailscale configuration changes.
-- [ ] Build macOS/iOS via repeatable scripts, run native checks and UI smoke when available, and review task diff.
-- [ ] Commit task files.
+- [x] Write small native tests for URL validation, response decoding, reconnect/dedup state and stale approval gating; confirm failures before implementation.
+- [x] Implement project/conversation search, creation, reopen/rename/hide, streamed chat, code/Markdown, copy, tools/diffs, model selection, attachments, cancel, questions/approvals, cached offline state and reconnection.
+- [x] Implement manual pairing with short-lived code, Mac confirmation, Keychain device credentials, device revocation, and native Mac chat through the same coordinator.
+- [x] Implement Mac menu-bar companion and settings: runtime availability, start/stop bridge with active-work warning, project enrollment, pairing and private endpoint instructions/status. No silent system sleep or Tailscale configuration changes.
+- [x] Build macOS/iOS via repeatable scripts, run native checks and UI smoke when available, and review task diff.
+- [x] Commit task files.
 
 ### Task 3: Delivery and integration verification
 
@@ -59,5 +59,9 @@
 
 - [ ] Run bridge checks and real-provider create/stream/follow-up/cancel/resume tests; report unsupported or blocked checks exactly.
 - [ ] Build, sign as available, install and launch `/Applications/CentreHub.app`; smoke-check setup and shared chat. Verify iOS simulator/build/device paths as available.
-- [ ] Review the whole implementation for authentication, privacy, session ownership and reconnect behavior. Fix concrete findings and repeat affected checks.
+- [x] Review the whole implementation for authentication, privacy, session ownership and reconnect behavior. Fix concrete findings and repeat affected checks.
 - [ ] Record build commands, setup steps and evidence/limitations; push verified task commits to the private repository main branch.
+
+## Delivery state
+
+Implementation and source-review gates pass. Final bridge suite: 20/20. Native checks and macOS/iOS builds pass. The app files are installed and checked, but native GUI launch, final live providers and phone connectivity are blocked; see `docs/verification.md`. Task 3 remains open for those runtime checks.
