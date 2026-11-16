@@ -206,6 +206,7 @@ export class CodexProvider implements Provider {
       resolve: () => void;
       reject: (e: Error) => void;
       turnId?: string;
+      done: Promise<void>;
     }
   >();
   constructor(rpc: JsonRpcProcess) {
@@ -306,31 +307,36 @@ export class CodexProvider implements Provider {
         input.push({ type: "localImage", path: a.path });
       else input[0].text += `\nAttached ${a.name}: ${a.path}`;
     }
-    await new Promise<void>((resolve, reject) => {
-      const active = {
-        emit,
-        resolve,
-        reject,
-        turnId: undefined as string | undefined,
-      };
-      this.active.set(s.providerSessionId, active);
-      void this.rpc
-        .request("turn/start", {
-          threadId: s.providerSessionId,
-          input,
-          model: s.model,
-          clientUserMessageId: m.id,
-        })
-        .then(
-          (r) => {
-            active.turnId = r.turn.id;
-          },
-          (e) => {
-            this.active.delete(s.providerSessionId);
-            reject(e);
-          },
-        );
+    let finish!: () => void, fail!: (error: Error) => void;
+    const done = new Promise<void>((resolve, reject) => {
+      finish = resolve;
+      fail = reject;
     });
+    const active = {
+      emit,
+      resolve: finish,
+      reject: fail,
+      done,
+      turnId: undefined as string | undefined,
+    };
+    this.active.set(s.providerSessionId, active);
+    void this.rpc
+      .request("turn/start", {
+        threadId: s.providerSessionId,
+        input,
+        model: s.model,
+        clientUserMessageId: m.id,
+      })
+      .then(
+        (r) => {
+          active.turnId = r.turn.id;
+        },
+        (e) => {
+          this.active.delete(s.providerSessionId);
+          fail(e);
+        },
+      );
+    await done;
   }
   private event(m: any) {
     const p = m.params ?? {},
@@ -432,6 +438,7 @@ export class CodexProvider implements Provider {
         threadId: s.providerSessionId,
         turnId: a.turnId,
       });
+      await timeout(a.done);
     }
   }
   async close() {
@@ -461,7 +468,7 @@ export class ClaudeProvider implements Provider {
   private sdk: ClaudeSDK;
   private cwd = new Map<string, string>();
   private fresh = new Set<string>();
-  private active = new Map<string, Query>();
+  private active = new Map<string, { query: Query; done: Promise<void> }>();
   constructor(path: string, sdk: ClaudeSDK = claudeSDK) {
     this.path = path;
     this.sdk = sdk;
@@ -638,7 +645,11 @@ export class ClaudeProvider implements Provider {
       },
     };
     const q = this.sdk.query({ prompt, options });
-    this.active.set(s.providerSessionId, q);
+    let cleanedUp!: () => void;
+    const done = new Promise<void>((resolve) => {
+      cleanedUp = resolve;
+    });
+    this.active.set(s.providerSessionId, { query: q, done });
     this.fresh.delete(s.providerSessionId);
     this.cwd.set(s.providerSessionId, project);
     let result = false;
@@ -698,17 +709,19 @@ export class ClaudeProvider implements Provider {
       release();
       q.close();
       this.active.delete(s.providerSessionId);
+      cleanedUp();
     }
   }
   async cancel(s: Session) {
-    const q = this.active.get(s.providerSessionId);
-    if (q) {
-      await timeout(q.interrupt(), 10000);
-      q.close();
+    const active = this.active.get(s.providerSessionId);
+    if (active) {
+      await timeout(active.query.interrupt(), 10000);
+      active.query.close();
+      await timeout(active.done, 10000);
     }
   }
   async close() {
-    for (const q of this.active.values()) q.close();
+    for (const active of this.active.values()) active.query.close();
     this.active.clear();
   }
 }

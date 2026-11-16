@@ -186,3 +186,135 @@ test("saved Claude transcript stays bounded even after the text budget is exhaus
   assert.ok(transcript.reduce((n, m) => n + m.text.length, 0) <= 524288);
   await provider.close();
 });
+
+test("Codex cancellation waits for turn completion before allowing a followup", async () => {
+  let interruptAck = () => {};
+  const acknowledged = new Promise<void>((r) => (interruptAck = r));
+  let turn = 0;
+  const rpc: any = {
+    onEvent: () => {},
+    onExit: () => {},
+    notify: () => {},
+    respond: () => {},
+    close: async () => {},
+    request: async (method: string) => {
+      if (method === "thread/start") return { thread: { id: "thread-1" } };
+      if (method === "turn/start") return { turn: { id: "turn-" + ++turn } };
+      if (method === "turn/interrupt") interruptAck();
+      return {};
+    },
+  };
+  const provider = new CodexProvider(rpc),
+    session: any = {
+      id: "s",
+      providerSessionId: await provider.start("/project"),
+      attachments: [],
+    },
+    message: any = { id: "m1", text: "first", attachmentIds: [] };
+  const running = provider.run(session, message, () => {});
+  let cancelled = false;
+  let cancellation: Promise<void> | undefined;
+  try {
+    await new Promise<void>((r) => setImmediate(r));
+    cancellation = provider.cancel(session).then(() => {
+      cancelled = true;
+    });
+    await acknowledged;
+    await new Promise<void>((r) => setImmediate(r));
+    assert.equal(
+      cancelled,
+      false,
+      "interrupt acknowledgement alone is not turn completion",
+    );
+    rpc.onEvent({
+      method: "turn/completed",
+      params: {
+        threadId: "thread-1",
+        turn: { id: "turn-1", status: "interrupted" },
+      },
+    });
+    await cancellation;
+    await running;
+    const followup = provider.run(session, { ...message, id: "m2" }, () => {});
+    await new Promise<void>((r) => setImmediate(r));
+    assert.equal(turn, 2);
+    rpc.onEvent({
+      method: "turn/completed",
+      params: {
+        threadId: "thread-1",
+        turn: { id: "turn-2", status: "completed" },
+      },
+    });
+    await followup;
+  } finally {
+    rpc.onEvent({
+      method: "turn/completed",
+      params: {
+        threadId: "thread-1",
+        turn: { id: "turn-" + turn, status: "interrupted" },
+      },
+    });
+    await Promise.allSettled([
+      running,
+      ...(cancellation ? [cancellation] : []),
+    ]);
+    await provider.close();
+  }
+});
+
+test("Claude cancellation waits for SDK iterator cleanup before allowing a followup", async () => {
+  let finish = () => {},
+    closed = () => {};
+  const closeCalled = new Promise<void>((r) => (closed = r));
+  let queries = 0;
+  const sdk: any = {
+    listSessions: async () => [],
+    getSessionMessages: async () => [],
+    query: () => {
+      queries++;
+      const completion = new Promise<void>((r) => (finish = r));
+      return Object.assign(
+        (async function* () {
+          await completion;
+          yield { type: "result", subtype: "success", is_error: false };
+        })(),
+        { interrupt: async () => {}, close: () => closed() },
+      );
+    },
+  };
+  const provider = new ClaudeProvider("/installed/claude", sdk),
+    sid = await provider.start("/project"),
+    session: any = { id: "s", providerSessionId: sid, attachments: [] },
+    message: any = { id: "m1", text: "first", attachmentIds: [] };
+  const running = provider.run(session, message, () => {});
+  let cancelled = false;
+  let cancellation: Promise<void> | undefined;
+  try {
+    await new Promise<void>((r) => setImmediate(r));
+    cancellation = provider.cancel(session).then(() => {
+      cancelled = true;
+    });
+    await closeCalled;
+    await new Promise<void>((r) => setImmediate(r));
+    assert.equal(
+      cancelled,
+      false,
+      "closing the SDK process is not iterator cleanup",
+    );
+    finish();
+    await cancellation;
+    await running;
+    const followup = provider.run(session, { ...message, id: "m2" }, () => {});
+    await new Promise<void>((r) => setImmediate(r));
+    assert.equal(queries, 2);
+    finish();
+    await followup;
+  } finally {
+    finish();
+    await Promise.allSettled([
+      running,
+      ...(cancellation ? [cancellation] : []),
+    ]);
+    await provider.close();
+  }
+});

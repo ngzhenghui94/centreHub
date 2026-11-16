@@ -159,6 +159,7 @@ export async function createBridge(options: BridgeOptions) {
     }
   >();
   const creationLocks = new Set<string>();
+  const sessionLocks = new Set<string>();
   let closing = false,
     shutdownRequested = false;
   let pairing: { code: string; expiresAt: number } | undefined;
@@ -437,6 +438,7 @@ export async function createBridge(options: BridgeOptions) {
         admin();
         check(
           creationLocks.size === 0 &&
+            sessionLocks.size === 0 &&
             !state.sessions.some((s) =>
               ["working", "waiting", "uncertain"].includes(s.status),
             ),
@@ -661,6 +663,12 @@ export async function createBridge(options: BridgeOptions) {
       check(match, 404, "Endpoint not found");
       const s = session(match[1]),
         suffix = match[2];
+      if (method === "POST" || method === "PATCH")
+        check(
+          !sessionLocks.has(s.id),
+          409,
+          "Session operation already in progress",
+        );
       if (method === "GET" && suffix === "") return reply(visible(s));
       if (method === "PATCH" && suffix === "") {
         if (b.title !== undefined) s.title = str(b.title, 200);
@@ -695,24 +703,37 @@ export async function createBridge(options: BridgeOptions) {
         );
         const p = project(s.projectId),
           pr = provider(s.provider);
-        s.transcript = await pr.read(s.providerSessionId, p.path);
-        check(
-          (await pr.resume(s.providerSessionId, p.path, s.model)) ===
-            s.providerSessionId,
-          502,
-          "Provider changed session identity",
-        );
-        for (const m of s.messages)
-          if (m.status === "uncertain") m.status = "failed";
-        s.status = "idle";
-        s.generation++;
-        emit(s, { type: "state", status: s.status });
-        return reply(visible(s));
+        const generation = s.generation;
+        sessionLocks.add(s.id);
+        try {
+          const transcript = await pr.read(s.providerSessionId, p.path);
+          check(
+            (await pr.resume(s.providerSessionId, p.path, s.model)) ===
+              s.providerSessionId,
+            502,
+            "Provider changed session identity",
+          );
+          check(
+            !closing && s.generation === generation,
+            409,
+            "Session changed during reconciliation",
+          );
+          s.transcript = transcript;
+          for (const m of s.messages)
+            if (m.status === "uncertain") m.status = "failed";
+          s.status = "idle";
+          s.generation++;
+          emit(s, { type: "state", status: s.status });
+          return reply(visible(s));
+        } finally {
+          sessionLocks.delete(s.id);
+        }
       }
       if (method === "POST" && suffix === "/messages") {
         project(s.projectId);
         const messageId = id(b.id),
-          text = b.text === undefined ? "" : str(b.text, 65536),
+          text =
+            b.text === undefined || b.text === "" ? "" : str(b.text, 65536),
           attachmentIds = b.attachmentIds ?? [];
         check(
           Array.isArray(attachmentIds) &&
@@ -768,13 +789,24 @@ export async function createBridge(options: BridgeOptions) {
       }
       if (method === "POST" && suffix === "/cancel") {
         if (["working", "waiting"].includes(s.status)) {
-          await provider(s.provider).cancel(s);
-          s.generation++;
-          s.status = "cancelled";
-          for (const m of s.messages)
-            if (m.status === "sending") m.status = "cancelled";
-          invalidate(s);
-          emit(s, { type: "state", status: s.status });
+          const generation = s.generation;
+          sessionLocks.add(s.id);
+          try {
+            await provider(s.provider).cancel(s);
+            check(
+              !closing && s.generation === generation,
+              409,
+              "Session changed during cancellation",
+            );
+            s.generation++;
+            s.status = "cancelled";
+            for (const m of s.messages)
+              if (m.status === "sending") m.status = "cancelled";
+            invalidate(s);
+            emit(s, { type: "state", status: s.status });
+          } finally {
+            sessionLocks.delete(s.id);
+          }
         }
         return reply({ ok: true });
       }

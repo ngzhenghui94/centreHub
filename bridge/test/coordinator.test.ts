@@ -643,3 +643,159 @@ test("snapshot transcript text remains bounded across several long turns", async
     await x.close();
   }
 });
+
+test("attachment-only sends accept empty text and still reject empty or invalid messages", async () => {
+  const x = await setup();
+  try {
+    const s = await x.session(),
+      path = `/v1/sessions/${s.id}`;
+    const a = (
+      await x.req(path + "/attachments", {
+        name: "note.txt",
+        mime: "text/plain",
+        base64: "aGk=",
+      })
+    ).body;
+    assert.equal(
+      (await x.req(path + "/messages", { id: "empty", text: "" })).status,
+      400,
+    );
+    assert.equal(
+      (await x.req(path + "/messages", { id: "space", text: " \n\t" })).status,
+      400,
+    );
+    assert.equal(
+      (
+        await x.req(path + "/messages", {
+          id: "invalid",
+          text: "",
+          attachmentIds: ["unknown"],
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await x.req(path + "/messages", {
+          id: "wrong-type",
+          text: 7,
+          attachmentIds: [a.id],
+        })
+      ).status,
+      400,
+    );
+    const accepted = await x.req(path + "/messages", {
+      id: "attached",
+      text: "",
+      attachmentIds: [a.id],
+    });
+    assert.equal(accepted.status, 202);
+    assert.equal(accepted.body.message.text, "");
+    assert.deepEqual(accepted.body.message.attachmentIds, [a.id]);
+  } finally {
+    await x.close();
+  }
+});
+
+test("an in-flight cancel rejects overlapping mutations and cannot cancel the next run", async () => {
+  const x = await setup();
+  let release = () => {};
+  let first: Promise<any> | undefined;
+  try {
+    const s = await x.session(),
+      path = `/v1/sessions/${s.id}`;
+    await x.req(path + "/messages", { id: "before-cancel", text: "first" });
+    let entered = () => {};
+    const started = new Promise<void>((r) => (entered = r));
+    const gate = new Promise<void>((r) => (release = r));
+    let calls = 0;
+    x.provider.cancel = async () => {
+      if (++calls === 1) {
+        entered();
+        await gate;
+        x.provider.resolve?.();
+      }
+    };
+    first = x.req(path + "/cancel", {});
+    await started;
+    assert.equal((await x.req(path + "/cancel", {})).status, 409);
+    assert.equal(
+      (
+        await x.req(path + "/messages", {
+          id: "during-cancel",
+          text: "must remain unsent",
+        })
+      ).status,
+      409,
+    );
+    assert.equal(
+      (await x.req(path + "/reconcile", { handoffConfirmed: true })).status,
+      409,
+    );
+    release();
+    assert.equal((await first).status, 200);
+    assert.equal(
+      (await x.req(path + "/messages", { id: "after-cancel", text: "second" }))
+        .status,
+      202,
+    );
+    const current = (await x.req(path)).body;
+    assert.equal(current.status, "working");
+    assert.equal(current.messages.at(-1).status, "sending");
+    assert.equal(calls, 1);
+  } finally {
+    release();
+    await first;
+    await x.close();
+  }
+});
+
+test("reconciliation is exclusive and a failed attempt releases its session lock", async () => {
+  const x = await setup();
+  let release = () => {};
+  let first: Promise<any> | undefined;
+  try {
+    const s = await x.session(),
+      path = `/v1/sessions/${s.id}`;
+    x.provider.run = async () => {
+      throw Error("uncertain transport failure");
+    };
+    await x.req(path + "/messages", {
+      id: "uncertain-before-reconcile",
+      text: "first",
+    });
+    await new Promise((r) => setTimeout(r, 1));
+    assert.equal((await x.req(path)).body.status, "uncertain");
+    let entered = () => {};
+    const started = new Promise<void>((r) => (entered = r));
+    const gate = new Promise<void>((r) => (release = r));
+    let reads = 0;
+    x.provider.read = async () => {
+      if (++reads === 1) {
+        entered();
+        await gate;
+        throw Error("read failed");
+      }
+      return [{ role: "assistant", text: "recovered" }];
+    };
+    first = x.req(path + "/reconcile", { handoffConfirmed: true });
+    await started;
+    assert.equal(
+      (await x.req(path + "/reconcile", { handoffConfirmed: true })).status,
+      409,
+    );
+    assert.equal((await x.req(path + "/cancel", {})).status, 409);
+    release();
+    assert.equal((await first).status, 502);
+    assert.equal(
+      (await x.req(path + "/reconcile", { handoffConfirmed: true })).status,
+      200,
+    );
+    assert.equal(reads, 2);
+    assert.equal((await x.req(path)).body.status, "idle");
+  } finally {
+    release();
+    await first;
+    await x.close();
+  }
+});
