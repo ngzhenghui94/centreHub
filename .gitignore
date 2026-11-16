@@ -1,0 +1,11 @@
+node_modules/
+dist/
+build/
+.build/
+.superpowers/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+.env*
+*.log
+*.xcresult/
