@@ -22,6 +22,9 @@ import Foundation
         precondition(AttachmentPolicy.accepts(name: "note.md", mime: "text/markdown", size: 128))
         precondition(!AttachmentPolicy.accepts(name: "../secret", mime: "text/plain", size: 128))
         precondition(!AttachmentPolicy.accepts(name: "big.png", mime: "image/png", size: 5 * 1024 * 1024 + 1))
+        precondition(ApprovalAnswers.choose("B", current: ["A"], multiple: true) == ["A", "B"])
+        precondition(ApprovalAnswers.choose("A", current: ["A", "B"], multiple: true) == ["B"])
+        precondition(ApprovalAnswers.choose("B", current: ["A"], multiple: false) == ["B"])
         print("Native checks passed: endpoint trust, decoding, stale approvals, retry identity, attachment limits")
     }
 }

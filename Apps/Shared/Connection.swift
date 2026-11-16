@@ -75,15 +75,17 @@ struct CachedHub: Codable {
     var pending: PendingSend?
 }
 enum HubCache {
-    private static var url: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("CentreHub/client-cache.json")
+    static var directory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("CentreHub")
     }
-    static func load(endpoint: String) -> CachedHub? {
+    static func load(endpoint: String, directory: URL) -> CachedHub? {
+        let url = directory.appendingPathComponent("client-cache.json")
         guard let data = try? Data(contentsOf: url), data.count <= 8 * 1024 * 1024,
               let cached = try? JSONDecoder().decode(CachedHub.self, from: data), cached.endpoint == endpoint else { return nil }
         return cached
     }
-    static func save(_ cached: CachedHub) throws {
+    static func save(_ cached: CachedHub, directory: URL) throws {
+        let url = directory.appendingPathComponent("client-cache.json")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let data = try JSONEncoder().encode(cached)
         guard data.count <= 8 * 1024 * 1024 else { throw HubError.message("Conversation cache is full. Recent history remains available on the Mac.") }
@@ -94,5 +96,8 @@ enum HubCache {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         #endif
     }
-    static func clear() throws { if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) } }
+    static func clear(directory: URL) throws {
+        let url = directory.appendingPathComponent("client-cache.json")
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+    }
 }

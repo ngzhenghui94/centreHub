@@ -18,6 +18,9 @@ import Combine
     var deviceID: String?
     private var poll: Task<Void, Never>?
     private var connectionGeneration = 0
+    private var refreshing = false
+    private let cacheDirectory: URL
+    init(cacheDirectory: URL = HubCache.directory) { self.cacheDirectory = cacheDirectory }
 
     func connect(address: String, token: String, admin: Bool, deviceID: String? = nil) throws {
         poll?.cancel(); poll = nil; connectionGeneration += 1
@@ -25,7 +28,7 @@ import Combine
         api = HubAPI(endpoint: try HubEndpoint(address, localAdmin: admin), token: token)
         localAdmin = admin; self.deviceID = deviceID; connected = true; online = false
         projects = []; sessions = []; selected = nil; events = []; pending = nil
-        if let cache = HubCache.load(endpoint: address) {
+        if let cache = HubCache.load(endpoint: address, directory: cacheDirectory) {
             projects = cache.projects; sessions = cache.sessions; selected = cache.selected; pending = cache.pending
         }
     }
@@ -49,7 +52,9 @@ import Combine
     }
     func stopPolling() { poll?.cancel(); poll = nil; online = false }
     func refresh(includeStatus: Bool = false) async {
-        guard let api else { return }
+        guard let api, !refreshing else { return }
+        refreshing = true
+        defer { refreshing = false }
         let generation = connectionGeneration
         do {
             let list: SessionList = try await api.request("v1/sessions", query: showHidden ? ["hidden": "true"] : [:])
@@ -66,8 +71,11 @@ import Combine
                 if page.reset || !page.events.isEmpty || !online {
                     let fresh: HubSession
                     if let snapshot = page.snapshot { fresh = snapshot } else { fresh = try await api.request("v1/sessions/\(current.id)") }
-                    if selected?.id == current.id { selected = fresh }
-                    events.append(contentsOf: page.events.filter { ["tool", "diff", "notice"].contains($0.type) })
+                    guard generation == connectionGeneration, selected?.id == current.id else { return }
+                    selected = fresh
+                    selected?.cursor = page.cursor
+                    let seen = Set(events.map(\.id))
+                    events.append(contentsOf: page.events.filter { !seen.contains($0.id) && ["tool", "diff", "notice"].contains($0.type) })
                     events = Array(events.suffix(80))
                 }
             }
@@ -86,7 +94,7 @@ import Combine
         recent?.transcript = Array((selected?.transcript ?? []).suffix(20)).map { TranscriptLine(role: $0.role, text: String($0.text.suffix(16384))) }
         recent?.messages = Array((selected?.messages ?? []).suffix(20))
         recent?.approvals = []
-        try HubCache.save(CachedHub(endpoint: api.endpoint.url.absoluteString, projects: projects, sessions: Array(sessions.prefix(100)), selected: recent, pending: pending))
+        try HubCache.save(CachedHub(endpoint: api.endpoint.url.absoluteString, projects: projects, sessions: Array(sessions.prefix(100)), selected: recent, pending: pending), directory: cacheDirectory)
     }
     func run(_ action: () async throws -> Void) async {
         guard !working else { return }
@@ -120,14 +128,16 @@ import Combine
         try saveCache()
         do {
             let _: MessageResult = try await api.request("v1/sessions/\(pending.sessionID)/messages", method: "POST", body: ["id": pending.id, "text": pending.text, "attachmentIds": pending.attachmentIDs])
-            self.pending = nil
-            try await select(pending.sessionID)
         } catch let failure as BridgeFailure where [400, 403, 404, 409, 413].contains(failure.status) {
             self.pending = nil; try saveCache(); throw failure
         } catch {
             try saveCache()
             throw HubError.message("Delivery is uncertain. Your message is saved. Reconnect and check its status using the same message ID.")
         }
+        self.pending = nil
+        do { try saveCache() } catch { self.error = "Message accepted. The local cache could not be updated." }
+        do { try await select(pending.sessionID) }
+        catch { online = false; self.error = "Message accepted. Reconnect to see its progress." }
     }
     func update(title: String? = nil, hidden: Bool? = nil) async throws {
         guard let api, let selected else { return }
@@ -153,7 +163,7 @@ import Combine
     }
     func disconnect(revoke: Bool) async throws {
         if revoke, let api, let deviceID { let _: OK = try await api.request("v1/devices/\(deviceID)/revoke", method: "POST", body: [:]) }
-        try CredentialStore.remove(); try HubCache.clear()
+        try CredentialStore.remove(); try HubCache.clear(directory: cacheDirectory)
         stopPolling(); connectionGeneration += 1; api?.close(); api = nil; connected = false
         projects = []; sessions = []; selected = nil; pending = nil; events = []; status = nil
     }

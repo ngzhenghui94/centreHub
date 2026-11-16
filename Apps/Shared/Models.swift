@@ -59,6 +59,7 @@ struct HubProject: Codable, Identifiable, Hashable { let id: String; let name: S
 struct HubModel: Codable, Identifiable, Hashable { let id: String; let name: String }
 struct HubProvider: Codable, Identifiable { let id: String; let available: Bool; let liveAttachment: Bool; let models: [HubModel]; let error: String? }
 struct HubStatus: Codable { let version: Int; let providers: [HubProvider]; let publicOrigin: String? }
+struct ProviderIssue: Codable { let code: String; let message: String }
 struct TranscriptLine: Codable { let role: String; let text: String }
 struct HubAttachment: Codable, Identifiable { let id: String; let name: String; let mime: String; let size: Int }
 struct HubMessage: Codable, Identifiable { let id: String; let text: String; let attachmentIds: [String]; let status: String; let createdAt: Double }
@@ -73,9 +74,10 @@ struct HubSession: Codable, Identifiable {
     let id: String; let projectId: String; let provider: String; let providerSessionId: String
     var title: String; var hidden: Bool; let model: String?; var status: String; let ownership: String
     var updatedAt: Double; var generation: Int; var cursor: Int
+    let lastError: ProviderIssue?
     var messages: [HubMessage] = []; var approvals: [HubApproval] = []
     var transcript: [TranscriptLine] = []; var attachments: [HubAttachment] = []
-    enum CodingKeys: String, CodingKey { case id, projectId, provider, providerSessionId, title, hidden, model, status, ownership, updatedAt, generation, cursor, messages, approvals, transcript, attachments }
+    enum CodingKeys: String, CodingKey { case id, projectId, provider, providerSessionId, title, hidden, model, status, ownership, updatedAt, generation, cursor, messages, approvals, transcript, attachments, lastError }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id); projectId = try c.decode(String.self, forKey: .projectId)
@@ -84,6 +86,7 @@ struct HubSession: Codable, Identifiable {
         model = try c.decodeIfPresent(String.self, forKey: .model); status = try c.decode(String.self, forKey: .status)
         ownership = try c.decode(String.self, forKey: .ownership); updatedAt = try c.decode(Double.self, forKey: .updatedAt)
         generation = try c.decode(Int.self, forKey: .generation); cursor = try c.decode(Int.self, forKey: .cursor)
+        lastError = try c.decodeIfPresent(ProviderIssue.self, forKey: .lastError)
         messages = try c.decodeIfPresent([HubMessage].self, forKey: .messages) ?? []
         approvals = try c.decodeIfPresent([HubApproval].self, forKey: .approvals) ?? []
         transcript = try c.decodeIfPresent([TranscriptLine].self, forKey: .transcript) ?? []
@@ -108,6 +111,13 @@ struct DeviceList: Decodable { let devices: [HubDevice] }
 struct OK: Decodable { let ok: Bool }
 struct MessageResult: Decodable { let message: HubMessage }
 struct PendingSend: Codable { let id: String; let sessionID: String; let text: String; let attachmentIDs: [String] }
+
+enum ApprovalAnswers {
+    static func choose(_ choice: String, current: [String], multiple: Bool) -> [String] {
+        if !multiple { return [choice] }
+        return current.contains(choice) ? current.filter { $0 != choice } : current + [choice]
+    }
+}
 
 enum AttachmentPolicy {
     static let types = ["image/png", "image/jpeg", "image/webp", "text/plain", "text/markdown", "application/pdf"]

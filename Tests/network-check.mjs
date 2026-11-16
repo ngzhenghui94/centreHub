@@ -3,6 +3,12 @@ import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 
 let redirected = false;
+let accepted = 0;
+let eventStarted = false;
+let eventRequests = 0;
+let releaseEvents;
+const release = new Promise(resolve => { releaseEvents = resolve; });
+const fixtureSession = {id:'retry-session',projectId:'project',provider:'codex',providerSessionId:'fixture',title:'Fixture',hidden:false,status:'idle',ownership:'managed',updatedAt:1,generation:0,cursor:0,messages:[],approvals:[],transcript:[],attachments:[]};
 const server = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (req.headers.authorization !== 'Bearer native-test-credential') {
@@ -10,7 +16,26 @@ const server = createServer(async (req, res) => {
   }
   if (req.url === '/redirect') { res.writeHead(302, {Location:'/credential-target'}).end('{}'); return; }
   if (req.url === '/credential-target') { redirected = true; res.end('{"ok":true}'); return; }
-  if (req.url === '/summary') { res.end(JSON.stringify({redirected})); return; }
+  if (req.url === '/summary') { res.end(JSON.stringify({redirected,accepted,eventStarted,eventRequests})); return; }
+  if (req.url === '/release-events') { releaseEvents(); res.end('{"ok":true}'); return; }
+  if (req.url === '/v1/sessions') { res.end(JSON.stringify({sessions:[]})); return; }
+  if (req.url === '/v1/status') { res.end('{"version":1,"providers":[],"publicOrigin":null}'); return; }
+  if (req.url === '/v1/sessions/event-A/events?after=0') {
+    eventStarted = true; eventRequests++; await release;
+    res.end(JSON.stringify({events:[{id:1,type:'tool',at:1,details:'Only conversation A'}],cursor:1,reset:false})); return;
+  }
+  if (req.url === '/v1/sessions/event-A' || req.url === '/v1/sessions/event-B') {
+    res.end(JSON.stringify({...fixtureSession,id:req.url.endsWith('event-A')?'event-A':'event-B'})); return;
+  }
+  if (req.url === '/v1/sessions/retry-session') {
+    if (accepted) { res.writeHead(503).end('{"error":"Injected refresh failure"}'); return; }
+    res.end(JSON.stringify(fixtureSession)); return;
+  }
+  if (req.url === '/v1/sessions/retry-session/messages') {
+    const chunks = []; for await (const chunk of req) chunks.push(chunk);
+    const message = JSON.parse(Buffer.concat(chunks)); accepted++;
+    res.writeHead(202).end(JSON.stringify({message:{...message,status:'sending',createdAt:1}})); return;
+  }
   if (req.url === '/v1/projects') { res.end('{"projects":[{"id":"project","name":"Fixture"}]}'); return; }
   if (req.url === '/v1/sessions/session/messages') {
     const chunks = []; for await (const chunk of req) chunks.push(chunk);

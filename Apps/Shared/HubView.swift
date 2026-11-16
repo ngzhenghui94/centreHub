@@ -61,6 +61,7 @@ struct NewConversationView: View {
     @EnvironmentObject var hub: HubStore
     @Environment(\.dismiss) var dismiss
     @ViewState private var project = ""
+    @ViewState private var projectSearch = ""
     @ViewState private var provider = "codex"
     @ViewState private var model = ""
     @ViewState private var saved: [SavedSession] = []
@@ -71,7 +72,11 @@ struct NewConversationView: View {
         NavigationStack {
             Form {
                 Section("Start a conversation") {
-                    Picker("Project", selection: $project) { Text("Choose a project").tag(""); ForEach(hub.projects) { Text($0.name).tag($0.id) } }
+                    TextField("Find a project", text: $projectSearch)
+                    Picker("Project", selection: $project) {
+                        Text("Choose a project").tag("")
+                        ForEach(hub.projects.filter { $0.id == project || projectSearch.isEmpty || $0.name.localizedCaseInsensitiveContains(projectSearch) }) { Text($0.name).tag($0.id) }
+                    }
                     Picker("Assistant", selection: $provider) { Text("Codex").tag("codex"); Text("Claude").tag("claude") }
                     Picker("Model", selection: $model) {
                         Text("Provider default").tag("")
@@ -155,6 +160,7 @@ struct ChatView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 20) {
+                        if let issue = session.lastError { Label(issue.message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
                         ForEach(Array(session.transcript.enumerated()), id: \.offset) { index, line in
                             VStack(alignment: .leading, spacing: 7) {
                                 HStack {
@@ -252,7 +258,7 @@ struct ApprovalView: View {
     @EnvironmentObject var hub: HubStore
     let approval: HubApproval
     let session: HubSession
-    @ViewState private var answers: [String: String] = [:]
+    @ViewState private var answers: [String: [String]] = [:]
     var questions: [JSONValue] {
         if let value = approval.questions {
             return value.array.isEmpty ? value["questions"].array : value.array
@@ -268,9 +274,14 @@ struct ApprovalView: View {
                 VStack(alignment: .leading) {
                     Text(question["question"].string ?? question["header"].string ?? "Question")
                     ForEach(Array(question["options"].array.enumerated()), id: \.offset) { _, option in
-                        Button(option["label"].string ?? option.string ?? "Option") { answers[key] = option["label"].string ?? option.string ?? "" }.buttonStyle(.bordered)
+                        let label = option["label"].string ?? option.string ?? "Option"
+                        Button {
+                            answers[key] = ApprovalAnswers.choose(label, current: answers[key] ?? [], multiple: question["multiSelect"] == .bool(true))
+                        } label: {
+                            Label(label, systemImage: (answers[key] ?? []).contains(label) ? "checkmark.circle.fill" : "circle")
+                        }.buttonStyle(.bordered)
                     }
-                    TextField("Your answer", text: Binding(get: { answers[key] ?? "" }, set: { answers[key] = $0 })).textFieldStyle(.roundedBorder)
+                    TextField("Your answer", text: Binding(get: { (answers[key] ?? []).joined(separator: ", ") }, set: { answers[key] = $0.isEmpty ? [] : [$0] })).textFieldStyle(.roundedBorder)
                 }
             }
             TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -283,7 +294,7 @@ struct ApprovalView: View {
     }
     @ViewBuilder var buttons: some View {
         ForEach(approval.choices, id: \.self) { choice in
-            Button(choice.capitalized) { Task { await hub.run { try await hub.approve(approval, choice: choice, answers: answers.mapValues { [$0] }) } } }
+            Button(choice.capitalized) { Task { await hub.run { try await hub.approve(approval, choice: choice, answers: answers) } } }
                 .buttonStyle(.bordered)
         }
     }

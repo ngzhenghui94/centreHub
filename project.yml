@@ -18,8 +18,8 @@ targets:
     sources:
       - Apps/Shared
       - Apps/macOS
-    resources:
       - path: build/resources/centrehub-bridge.mjs
+        buildPhase: resources
     settings:
       base:
         PRODUCT_NAME: CentreHub

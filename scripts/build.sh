@@ -9,6 +9,8 @@ cp bridge/dist/centrehub-bridge.mjs build/resources/centrehub-bridge.mjs
 xcodegen generate --spec project.yml --project build
 if [[ "$target" == mac || "$target" == all ]]; then
   xcodebuild -project build/CentreHub.xcodeproj -scheme CentreHubMac -configuration Release -derivedDataPath build/DerivedData -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build
+  test -s build/DerivedData/Build/Products/Release/CentreHub.app/Contents/Resources/centrehub-bridge.mjs
+  test -x build/DerivedData/Build/Products/Release/CentreHub.app/Contents/MacOS/CentreHub
   codesign --force --sign "${CENTREHUB_SIGNING_IDENTITY:--}" build/DerivedData/Build/Products/Release/CentreHub.app
   codesign --verify --strict build/DerivedData/Build/Products/Release/CentreHub.app
 fi
