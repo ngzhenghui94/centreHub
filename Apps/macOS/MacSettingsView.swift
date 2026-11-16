@@ -59,6 +59,10 @@ struct MacSettingsView: View {
                         HStack { Text(device.name); Spacer(); Button("Revoke…", role: .destructive) { revoke = device } }
                     }
                 }
+                Section("Attention") {
+                    Toggle("Local notifications", isOn: Binding(get: { hub.notificationsEnabled }, set: { enabled in Task { await hub.run { try await hub.setNotifications(enabled) } } }))
+                    Text("Receive a private alert when a conversation needs attention or finishes. Alerts contain no project names or conversation text.").font(.caption).foregroundStyle(.secondary)
+                }
             }.formStyle(.grouped)
         }
         .frame(minWidth: 620, idealHeight: 720)

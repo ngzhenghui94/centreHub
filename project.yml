@@ -20,6 +20,8 @@ targets:
       - Apps/macOS
       - path: build/resources/centrehub-bridge.mjs
         buildPhase: resources
+      - path: build/resources/claude-agent-sdk-NOTICE.md
+        buildPhase: resources
     settings:
       base:
         PRODUCT_NAME: CentreHub

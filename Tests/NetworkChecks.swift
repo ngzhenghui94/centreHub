@@ -51,6 +51,13 @@ import Foundation
         precondition(eventsHub.events.isEmpty, "A's tool activity leaked into B")
         let state: JSONValue = try await eventsHub.api!.request("summary")
         precondition(state["eventRequests"] == .number(1), "Overlapping refresh requests were not serialized")
-        print("Native network checks passed: authorization, body encoding, decoding, redirect refusal, errors")
+        let approvalsHub = HubStore(cacheDirectory: cache.appendingPathComponent("approvals"))
+        try approvalsHub.connect(address: CommandLine.arguments[1], token: "native-test-credential", admin: true)
+        defer { approvalsHub.api?.close() }
+        try await approvalsHub.select("approval-session")
+        let approval = approvalsHub.selected!.approvals[0]
+        for choice in ["accept", "decline", "cancel"] { try await approvalsHub.approve(approval, choice: choice) }
+        try await approvalsHub.approve(approval, choice: "answer", answers: ["question": ["A", "B"]])
+        print("Native network checks passed: authorization, redirects, acknowledged-send recovery, event isolation, approval payloads")
     }
 }

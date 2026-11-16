@@ -25,6 +25,10 @@ import Foundation
         precondition(ApprovalAnswers.choose("B", current: ["A"], multiple: true) == ["A", "B"])
         precondition(ApprovalAnswers.choose("A", current: ["A", "B"], multiple: true) == ["B"])
         precondition(ApprovalAnswers.choose("B", current: ["A"], multiple: false) == ["B"])
+        precondition(needsAttention(previous: "working", current: "waiting"))
+        precondition(needsAttention(previous: "working", current: "finished"))
+        precondition(!needsAttention(previous: nil, current: "finished"))
+        precondition(!needsAttention(previous: "waiting", current: "waiting"))
         print("Native checks passed: endpoint trust, decoding, stale approvals, retry identity, attachment limits")
     }
 }

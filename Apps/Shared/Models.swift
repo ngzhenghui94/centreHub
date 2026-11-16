@@ -119,6 +119,10 @@ enum ApprovalAnswers {
     }
 }
 
+func needsAttention(previous: String?, current: String) -> Bool {
+    previous != nil && previous != current && ["waiting", "finished", "failed", "uncertain"].contains(current)
+}
+
 enum AttachmentPolicy {
     static let types = ["image/png", "image/jpeg", "image/webp", "text/plain", "text/markdown", "application/pdf"]
     static func accepts(name: String, mime: String, size: Int) -> Bool {

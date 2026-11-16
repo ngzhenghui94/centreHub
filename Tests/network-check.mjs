@@ -9,6 +9,7 @@ let eventRequests = 0;
 let releaseEvents;
 const release = new Promise(resolve => { releaseEvents = resolve; });
 const fixtureSession = {id:'retry-session',projectId:'project',provider:'codex',providerSessionId:'fixture',title:'Fixture',hidden:false,status:'idle',ownership:'managed',updatedAt:1,generation:0,cursor:0,messages:[],approvals:[],transcript:[],attachments:[]};
+const approvalSession = {...fixtureSession,id:'approval-session',status:'waiting',generation:3,approvals:[{id:'approval',generation:3,title:'Fixture approval',details:{command:'pwd'},choices:['accept','decline','cancel','answer'],expiresAt:4102444800000,status:'pending'}]};
 const server = createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   if (req.headers.authorization !== 'Bearer native-test-credential') {
@@ -20,6 +21,14 @@ const server = createServer(async (req, res) => {
   if (req.url === '/release-events') { releaseEvents(); res.end('{"ok":true}'); return; }
   if (req.url === '/v1/sessions') { res.end(JSON.stringify({sessions:[]})); return; }
   if (req.url === '/v1/status') { res.end('{"version":1,"providers":[],"publicOrigin":null}'); return; }
+  if (req.url === '/v1/sessions/approval-session') { res.end(JSON.stringify(approvalSession)); return; }
+  if (req.url === '/v1/sessions/approval-session/approvals/approval') {
+    const chunks = []; for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks));
+    if ('answers' in body && body.choice !== 'answer') { res.writeHead(400).end('{"error":"Answers only apply to questions"}'); return; }
+    if (body.choice === 'answer') assert.deepEqual(body.answers, {question:['A','B']});
+    res.end('{"ok":true}'); return;
+  }
   if (req.url === '/v1/sessions/event-A/events?after=0') {
     eventStarted = true; eventRequests++; await release;
     res.end(JSON.stringify({events:[{id:1,type:'tool',at:1,details:'Only conversation A'}],cursor:1,reset:false})); return;

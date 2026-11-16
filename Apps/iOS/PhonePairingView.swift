@@ -73,6 +73,10 @@ struct PhoneSettingsView: View {
                     Text(hub.api?.endpoint.url.absoluteString ?? "").font(.caption).textSelection(.enabled)
                     Text("Your Mac must stay awake and connected. Locking the phone does not stop work. iOS may suspend updates while this app is in the background.").font(.callout).foregroundStyle(.secondary)
                 }
+                Section("Attention") {
+                    Toggle("Local notifications", isOn: Binding(get: { hub.notificationsEnabled }, set: { enabled in Task { await hub.run { try await hub.setNotifications(enabled) } } }))
+                    Text("Alerts contain no conversation text. They arrive while CentreHub can receive updates; background push is not included.").font(.caption).foregroundStyle(.secondary)
+                }
                 Section {
                     Button("Revoke and disconnect this device", role: .destructive) { confirm = true }.disabled(!hub.online)
                     Button("Forget local connection", role: .destructive) { Task { await hub.run { try await hub.disconnect(revoke: false); dismiss() } } }

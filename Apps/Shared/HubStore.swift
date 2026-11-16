@@ -13,6 +13,7 @@ import Combine
     @Published var pending: PendingSend?
     @Published var showHidden = false
     @Published var working = false
+    @Published var notificationsEnabled = UserDefaults.standard.bool(forKey: "attentionNotifications")
     var api: HubAPI?
     var localAdmin = false
     var deviceID: String?
@@ -59,7 +60,14 @@ import Combine
         do {
             let list: SessionList = try await api.request("v1/sessions", query: showHidden ? ["hidden": "true"] : [:])
             guard generation == connectionGeneration, !Task.isCancelled else { return }
+            let previous = Dictionary(sessions.map { ($0.id, $0.status) }, uniquingKeysWith: { _, latest in latest })
             sessions = list.sessions
+            if notificationsEnabled {
+                for session in sessions where needsAttention(previous: previous[session.id], current: session.status) {
+                    do { try await AttentionNotifications.post(sessionID: session.id, status: session.status) }
+                    catch { self.error = "A local notification could not be delivered. Conversation status is still available in CentreHub." }
+                }
+            }
             if includeStatus || projects.isEmpty {
                 let list: ProjectList = try await api.request("v1/projects")
                 projects = list.projects
@@ -101,6 +109,11 @@ import Combine
         working = true
         defer { working = false }
         do { try await action() } catch { self.error = error.localizedDescription }
+    }
+    func setNotifications(_ enabled: Bool) async throws {
+        if enabled { try await AttentionNotifications.enable() }
+        notificationsEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "attentionNotifications")
     }
     func select(_ id: String) async throws {
         guard let api else { return }
@@ -153,7 +166,9 @@ import Combine
     }
     func approve(_ approval: HubApproval, choice: String, answers: [String: [String]] = [:]) async throws {
         guard let api, let selected, approval.canRespond(session: selected, online: online) else { throw HubError.message("This approval is offline or expired. Refresh the conversation.") }
-        let _: OK = try await api.request("v1/sessions/\(selected.id)/approvals/\(approval.id)", method: "POST", body: ["generation": approval.generation, "choice": choice, "answers": answers])
+        var body: [String: Any] = ["generation": approval.generation, "choice": choice]
+        if choice == "answer" { body["answers"] = answers }
+        let _: OK = try await api.request("v1/sessions/\(selected.id)/approvals/\(approval.id)", method: "POST", body: body)
         try await select(selected.id)
     }
     func reconcile() async throws {

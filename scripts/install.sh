@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 source_app=build/DerivedData/Build/Products/Release/CentreHub.app
 [[ -d "$source_app" ]] || { echo 'Build first: scripts/build.sh mac' >&2; exit 1; }
 [[ -s "$source_app/Contents/Resources/centrehub-bridge.mjs" && -x "$source_app/Contents/MacOS/CentreHub" ]] || { echo 'App bundle is incomplete; rebuild before installing' >&2; exit 1; }
+[[ -s "$source_app/Contents/Resources/claude-agent-sdk-NOTICE.md" ]] || { echo 'Dependency notice is missing; rebuild before installing' >&2; exit 1; }
 codesign --verify --strict "$source_app"
 identifier=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$source_app/Contents/Info.plist")
 [[ "$identifier" == com.centrehub.mac ]] || { echo 'Unexpected application identity' >&2; exit 1; }
