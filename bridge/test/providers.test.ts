@@ -318,3 +318,86 @@ test("Claude cancellation waits for SDK iterator cleanup before allowing a follo
     await provider.close();
   }
 });
+
+test("Codex cancellation cannot report success while the owned run is still initializing", async () => {
+  let release = () => {};
+  const initializing = new Promise<void>((r) => (release = r));
+  const rpc: any = {
+    onEvent: () => {},
+    onExit: () => {},
+    notify: () => {},
+    respond: () => {},
+    close: async () => {},
+    request: async (method: string) => {
+      if (method === "initialize") {
+        await initializing;
+        return {};
+      }
+      if (method === "thread/resume") return { thread: { id: "thread-1" } };
+      if (method === "turn/start") return { turn: { id: "turn-1" } };
+      return {};
+    },
+  };
+  const provider = new CodexProvider(rpc),
+    session: any = { id: "s", providerSessionId: "thread-1", attachments: [] },
+    message: any = { id: "m1", text: "first", attachmentIds: [] };
+  const running = provider.run(session, message, () => {}, "/project");
+  try {
+    await assert.rejects(provider.cancel(session), /starting/);
+    release();
+    await new Promise<void>((r) => setImmediate(r));
+    rpc.onEvent({
+      method: "turn/completed",
+      params: {
+        threadId: "thread-1",
+        turn: { id: "turn-1", status: "completed" },
+      },
+    });
+    await running;
+  } finally {
+    release();
+    await new Promise<void>((r) => setImmediate(r));
+    rpc.onEvent({
+      method: "turn/completed",
+      params: {
+        threadId: "thread-1",
+        turn: { id: "turn-1", status: "completed" },
+      },
+    });
+    await Promise.allSettled([running]);
+    await provider.close();
+  }
+});
+
+test("Claude cancellation cannot report success while saved-session lookup is pending", async () => {
+  let release = () => {};
+  const lookup = new Promise<void>((r) => (release = r));
+  const sdk: any = {
+    listSessions: async () => [],
+    getSessionMessages: async () => [],
+    getSessionInfo: async () => {
+      await lookup;
+      return {};
+    },
+    query: () =>
+      Object.assign(
+        (async function* () {
+          yield { type: "result", subtype: "success", is_error: false };
+        })(),
+        { interrupt: async () => {}, close: () => {} },
+      ),
+  };
+  const provider = new ClaudeProvider("/installed/claude", sdk),
+    session: any = { id: "s", providerSessionId: "saved-1", attachments: [] },
+    message: any = { id: "m1", text: "first", attachmentIds: [] };
+  const running = provider.run(session, message, () => {}, "/project");
+  try {
+    await assert.rejects(provider.cancel(session), /starting/);
+    release();
+    await running;
+  } finally {
+    release();
+    await Promise.allSettled([running]);
+    await provider.close();
+  }
+});

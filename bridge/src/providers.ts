@@ -199,6 +199,7 @@ export class CodexProvider implements Provider {
   private rpc: JsonRpcProcess;
   private ready?: Promise<void>;
   private loaded = new Set<string>();
+  private starting = new Set<string>();
   private active = new Map<
     string,
     {
@@ -292,51 +293,62 @@ export class CodexProvider implements Provider {
     emit: (e: ProviderEvent) => void,
     cwd?: string,
   ) {
-    await this.init();
-    if (!this.loaded.has(s.providerSessionId)) {
-      if (!cwd) throw new Error("Project required");
-      await this.resume(s.providerSessionId, cwd, s.model);
-    }
-    if (this.active.has(s.providerSessionId))
+    if (
+      this.starting.has(s.providerSessionId) ||
+      this.active.has(s.providerSessionId)
+    )
       throw new Error("Codex session busy");
-    const input: any[] = [{ type: "text", text: m.text, text_elements: [] }];
-    for (const attachmentId of m.attachmentIds) {
-      const a = s.attachments.find((a) => a.id === attachmentId)!;
-      validateAttachment(a.path);
-      if (a.mime.startsWith("image/"))
-        input.push({ type: "localImage", path: a.path });
-      else input[0].text += `\nAttached ${a.name}: ${a.path}`;
+    this.starting.add(s.providerSessionId);
+    try {
+      await this.init();
+      if (!this.loaded.has(s.providerSessionId)) {
+        if (!cwd) throw new Error("Project required");
+        await this.resume(s.providerSessionId, cwd, s.model);
+      }
+      if (this.active.has(s.providerSessionId))
+        throw new Error("Codex session busy");
+      const input: any[] = [{ type: "text", text: m.text, text_elements: [] }];
+      for (const attachmentId of m.attachmentIds) {
+        const a = s.attachments.find((a) => a.id === attachmentId)!;
+        validateAttachment(a.path);
+        if (a.mime.startsWith("image/"))
+          input.push({ type: "localImage", path: a.path });
+        else input[0].text += `\nAttached ${a.name}: ${a.path}`;
+      }
+      let finish!: () => void, fail!: (error: Error) => void;
+      const done = new Promise<void>((resolve, reject) => {
+        finish = resolve;
+        fail = reject;
+      });
+      const active = {
+        emit,
+        resolve: finish,
+        reject: fail,
+        done,
+        turnId: undefined as string | undefined,
+      };
+      this.active.set(s.providerSessionId, active);
+      this.starting.delete(s.providerSessionId);
+      void this.rpc
+        .request("turn/start", {
+          threadId: s.providerSessionId,
+          input,
+          model: s.model,
+          clientUserMessageId: m.id,
+        })
+        .then(
+          (r) => {
+            active.turnId = r.turn.id;
+          },
+          (e) => {
+            this.active.delete(s.providerSessionId);
+            fail(e);
+          },
+        );
+      await done;
+    } finally {
+      this.starting.delete(s.providerSessionId);
     }
-    let finish!: () => void, fail!: (error: Error) => void;
-    const done = new Promise<void>((resolve, reject) => {
-      finish = resolve;
-      fail = reject;
-    });
-    const active = {
-      emit,
-      resolve: finish,
-      reject: fail,
-      done,
-      turnId: undefined as string | undefined,
-    };
-    this.active.set(s.providerSessionId, active);
-    void this.rpc
-      .request("turn/start", {
-        threadId: s.providerSessionId,
-        input,
-        model: s.model,
-        clientUserMessageId: m.id,
-      })
-      .then(
-        (r) => {
-          active.turnId = r.turn.id;
-        },
-        (e) => {
-          this.active.delete(s.providerSessionId);
-          fail(e);
-        },
-      );
-    await done;
   }
   private event(m: any) {
     const p = m.params ?? {},
@@ -430,6 +442,8 @@ export class CodexProvider implements Provider {
     }
   }
   async cancel(s: Session) {
+    if (this.starting.has(s.providerSessionId))
+      throw new Error("Codex turn is still starting; retry cancellation");
     const a = this.active.get(s.providerSessionId);
     if (a) {
       if (!a.turnId)
@@ -468,6 +482,7 @@ export class ClaudeProvider implements Provider {
   private sdk: ClaudeSDK;
   private cwd = new Map<string, string>();
   private fresh = new Set<string>();
+  private starting = new Set<string>();
   private active = new Map<string, { query: Query; done: Promise<void> }>();
   constructor(path: string, sdk: ClaudeSDK = claudeSDK) {
     this.path = path;
@@ -548,171 +563,185 @@ export class ClaudeProvider implements Provider {
     if (!project) throw new Error("Project required");
     if (this.active.has(s.providerSessionId))
       throw new Error("Claude session busy");
-    let fresh = this.fresh.has(s.providerSessionId);
-    if (!this.cwd.has(s.providerSessionId) && this.sdk.getSessionInfo)
-      fresh = !(await this.sdk.getSessionInfo(s.providerSessionId, {
-        dir: project,
-      }));
-    const blocks: any[] = [{ type: "text", text: m.text || "See attachment." }];
-    for (const attachmentId of m.attachmentIds) {
-      const a = s.attachments.find((a) => a.id === attachmentId)!;
-      validateAttachment(a.path);
-      const data = readFileSync(a.path).toString("base64");
-      if (a.mime.startsWith("image/"))
-        blocks.push({
-          type: "image",
-          source: { type: "base64", media_type: a.mime, data },
-        });
-      else if (a.mime === "application/pdf")
-        blocks.push({
-          type: "document",
-          source: { type: "base64", media_type: a.mime, data },
-        });
-      else
-        blocks.push({
-          type: "text",
-          text: `Attachment ${a.name}:\n${readFileSync(a.path, "utf8")}`,
-        });
-    }
-    let release: () => void = () => {};
-    const keepAlive = new Promise<void>((r) => (release = r));
-    const prompt = (async function* () {
-      yield {
-        type: "user",
-        message: { role: "user", content: blocks },
-        parent_tool_use_id: null,
-        uuid: m.id,
-        session_id: s.providerSessionId,
-      } as SDKUserMessage;
-      await keepAlive;
-    })();
-    const options: Options = {
-      pathToClaudeCodeExecutable: this.path,
-      cwd: project,
-      model: s.model,
-      ...(fresh ? { permissionMode: "default" as const } : {}),
-      settingSources: ["user", "project", "local"],
-      includePartialMessages: true,
-      ...(fresh
-        ? { sessionId: s.providerSessionId }
-        : { resume: s.providerSessionId }),
-      canUseTool: async (tool, input, ctx) => {
-        return await new Promise((resolve) => {
-          let done = false;
-          const finish = (
-            choice: string,
-            answers?: Record<string, string[]>,
-          ) => {
-            if (done) return;
-            done = true;
-            ctx.signal.removeEventListener("abort", abort);
-            if (tool === "AskUserQuestion" && choice === "answer") {
-              const selected = Object.fromEntries(
-                Object.entries(answers ?? {}).map(([key, v]) => [
-                  key,
-                  v.join(", "),
-                ]),
-              );
-              resolve({
-                behavior: "allow",
-                updatedInput: { ...input, answers: selected },
-              });
-            } else
-              resolve(
-                choice === "accept"
-                  ? { behavior: "allow", updatedInput: input }
-                  : {
-                      behavior: "deny",
-                      message: "User declined or request expired",
-                    },
-              );
-          };
-          const abort = () => finish("decline");
-          ctx.signal.addEventListener("abort", abort, { once: true });
-          if (ctx.signal.aborted) return abort();
-          emit({
-            type: "approval",
-            title: tool === "AskUserQuestion" ? "Claude asks a question" : tool,
-            details: { tool, input, blockedPath: ctx.blockedPath },
-            questions: tool === "AskUserQuestion" ? input.questions : undefined,
-            choices:
-              tool === "AskUserQuestion"
-                ? ["answer", "decline"]
-                : ["accept", "decline"],
-            respond: finish,
-          });
-        });
-      },
-    };
-    const q = this.sdk.query({ prompt, options });
-    let cleanedUp!: () => void;
-    const done = new Promise<void>((resolve) => {
-      cleanedUp = resolve;
-    });
-    this.active.set(s.providerSessionId, { query: q, done });
-    this.fresh.delete(s.providerSessionId);
-    this.cwd.set(s.providerSessionId, project);
-    let result = false;
-    let streamed = false;
+    if (this.starting.has(s.providerSessionId))
+      throw new Error("Claude session busy");
+    this.starting.add(s.providerSessionId);
     try {
-      for await (const message of q) {
-        if (
-          "session_id" in message &&
-          message.session_id !== s.providerSessionId
-        )
-          throw new Error("Claude changed session identity");
-        if (message.type === "stream_event") {
-          const event = message.event;
-          if (
-            event.type === "content_block_delta" &&
-            event.delta.type === "text_delta"
-          ) {
-            streamed = true;
-            emit({ type: "text", text: event.delta.text });
-          } else if (
-            event.type === "content_block_start" &&
-            event.content_block.type === "tool_use"
-          )
-            emit({ type: "tool", details: event.content_block });
-        } else if (message.type === "assistant" && !streamed) {
-          const text = contentText(message.message.content);
-          if (text) emit({ type: "text", text });
-        } else if (message.type === "result") {
-          result = true;
-          if (message.is_error) {
-            const auth =
-              /authenticate|authentication|oauth|token revoked|not logged in/i.test(
-                JSON.stringify(message),
-              );
-            emit({
-              type: "notice",
-              details: {
-                code: auth ? "authentication-required" : "provider-error",
-                message: auth
-                  ? "Claude authentication needs attention on the Mac."
-                  : "Claude returned an error. Check its setup on the Mac.",
-              },
-            });
-            throw rejected(
-              auth ? "authentication required" : "Claude turn failed",
-            );
-          }
-          break;
-        } else if (
-          message.type === "system" &&
-          message.subtype === "session_writes_lost"
-        )
-          throw new Error("Claude did not persist session");
+      let fresh = this.fresh.has(s.providerSessionId);
+      if (!this.cwd.has(s.providerSessionId) && this.sdk.getSessionInfo)
+        fresh = !(await this.sdk.getSessionInfo(s.providerSessionId, {
+          dir: project,
+        }));
+      const blocks: any[] = [
+        { type: "text", text: m.text || "See attachment." },
+      ];
+      for (const attachmentId of m.attachmentIds) {
+        const a = s.attachments.find((a) => a.id === attachmentId)!;
+        validateAttachment(a.path);
+        const data = readFileSync(a.path).toString("base64");
+        if (a.mime.startsWith("image/"))
+          blocks.push({
+            type: "image",
+            source: { type: "base64", media_type: a.mime, data },
+          });
+        else if (a.mime === "application/pdf")
+          blocks.push({
+            type: "document",
+            source: { type: "base64", media_type: a.mime, data },
+          });
+        else
+          blocks.push({
+            type: "text",
+            text: `Attachment ${a.name}:\n${readFileSync(a.path, "utf8")}`,
+          });
       }
-      if (!result) throw new Error("Claude ended before result");
+      let release: () => void = () => {};
+      const keepAlive = new Promise<void>((r) => (release = r));
+      const prompt = (async function* () {
+        yield {
+          type: "user",
+          message: { role: "user", content: blocks },
+          parent_tool_use_id: null,
+          uuid: m.id,
+          session_id: s.providerSessionId,
+        } as SDKUserMessage;
+        await keepAlive;
+      })();
+      const options: Options = {
+        pathToClaudeCodeExecutable: this.path,
+        cwd: project,
+        model: s.model,
+        ...(fresh ? { permissionMode: "default" as const } : {}),
+        settingSources: ["user", "project", "local"],
+        includePartialMessages: true,
+        ...(fresh
+          ? { sessionId: s.providerSessionId }
+          : { resume: s.providerSessionId }),
+        canUseTool: async (tool, input, ctx) => {
+          return await new Promise((resolve) => {
+            let done = false;
+            const finish = (
+              choice: string,
+              answers?: Record<string, string[]>,
+            ) => {
+              if (done) return;
+              done = true;
+              ctx.signal.removeEventListener("abort", abort);
+              if (tool === "AskUserQuestion" && choice === "answer") {
+                const selected = Object.fromEntries(
+                  Object.entries(answers ?? {}).map(([key, v]) => [
+                    key,
+                    v.join(", "),
+                  ]),
+                );
+                resolve({
+                  behavior: "allow",
+                  updatedInput: { ...input, answers: selected },
+                });
+              } else
+                resolve(
+                  choice === "accept"
+                    ? { behavior: "allow", updatedInput: input }
+                    : {
+                        behavior: "deny",
+                        message: "User declined or request expired",
+                      },
+                );
+            };
+            const abort = () => finish("decline");
+            ctx.signal.addEventListener("abort", abort, { once: true });
+            if (ctx.signal.aborted) return abort();
+            emit({
+              type: "approval",
+              title:
+                tool === "AskUserQuestion" ? "Claude asks a question" : tool,
+              details: { tool, input, blockedPath: ctx.blockedPath },
+              questions:
+                tool === "AskUserQuestion" ? input.questions : undefined,
+              choices:
+                tool === "AskUserQuestion"
+                  ? ["answer", "decline"]
+                  : ["accept", "decline"],
+              respond: finish,
+            });
+          });
+        },
+      };
+      const q = this.sdk.query({ prompt, options });
+      let cleanedUp!: () => void;
+      const done = new Promise<void>((resolve) => {
+        cleanedUp = resolve;
+      });
+      this.active.set(s.providerSessionId, { query: q, done });
+      this.starting.delete(s.providerSessionId);
+      this.fresh.delete(s.providerSessionId);
+      this.cwd.set(s.providerSessionId, project);
+      let result = false;
+      let streamed = false;
+      try {
+        for await (const message of q) {
+          if (
+            "session_id" in message &&
+            message.session_id !== s.providerSessionId
+          )
+            throw new Error("Claude changed session identity");
+          if (message.type === "stream_event") {
+            const event = message.event;
+            if (
+              event.type === "content_block_delta" &&
+              event.delta.type === "text_delta"
+            ) {
+              streamed = true;
+              emit({ type: "text", text: event.delta.text });
+            } else if (
+              event.type === "content_block_start" &&
+              event.content_block.type === "tool_use"
+            )
+              emit({ type: "tool", details: event.content_block });
+          } else if (message.type === "assistant" && !streamed) {
+            const text = contentText(message.message.content);
+            if (text) emit({ type: "text", text });
+          } else if (message.type === "result") {
+            result = true;
+            if (message.is_error) {
+              const auth =
+                /authenticate|authentication|oauth|token revoked|not logged in/i.test(
+                  JSON.stringify(message),
+                );
+              emit({
+                type: "notice",
+                details: {
+                  code: auth ? "authentication-required" : "provider-error",
+                  message: auth
+                    ? "Claude authentication needs attention on the Mac."
+                    : "Claude returned an error. Check its setup on the Mac.",
+                },
+              });
+              throw rejected(
+                auth ? "authentication required" : "Claude turn failed",
+              );
+            }
+            break;
+          } else if (
+            message.type === "system" &&
+            message.subtype === "session_writes_lost"
+          )
+            throw new Error("Claude did not persist session");
+        }
+        if (!result) throw new Error("Claude ended before result");
+      } finally {
+        release();
+        q.close();
+        this.active.delete(s.providerSessionId);
+        cleanedUp();
+      }
     } finally {
-      release();
-      q.close();
-      this.active.delete(s.providerSessionId);
-      cleanedUp();
+      this.starting.delete(s.providerSessionId);
     }
   }
   async cancel(s: Session) {
+    if (this.starting.has(s.providerSessionId))
+      throw new Error("Claude turn is still starting; retry cancellation");
     const active = this.active.get(s.providerSessionId);
     if (active) {
       await timeout(active.query.interrupt(), 10000);
