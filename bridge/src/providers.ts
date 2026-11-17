@@ -611,7 +611,7 @@ export class ClaudeProvider implements Provider {
         pathToClaudeCodeExecutable: this.path,
         cwd: project,
         model: s.model,
-        ...(fresh ? { permissionMode: "default" as const } : {}),
+        // No permissionMode: Claude Code starts in the user's settings defaultMode, like the CLI does.
         settingSources: ["user", "project", "local"],
         includePartialMessages: true,
         ...(fresh

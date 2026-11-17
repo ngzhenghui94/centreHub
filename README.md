@@ -31,7 +31,7 @@ rtk bypass open /Applications/CentreHub.app
 
 1. Launch CentreHub and check its detected Node, Codex and Claude executable paths. Choose the installed executables if detection needs help.
 2. Add a project folder. Nothing is enrolled automatically. Paired devices see only enrolled projects; provider sandbox and approval policies still apply.
-3. Start a new conversation in the Mac client. Both provider integrations use your installed Mac authentication.
+3. Start a new conversation in the Mac client. Both provider integrations use your installed Mac authentication and permission settings: Claude starts in your Claude Code `permissions.defaultMode`, Codex uses its `approval_policy`. If those skip approvals (for example `bypassPermissions`), messages from a paired phone run tools without asking too.
 4. Configure private HTTPS access before pairing a phone. The bridge listens only on `127.0.0.1:19783`.
 
 Closing the window or quitting the UI leaves the bridge and its work running. Relaunching reconnects to it. **Stop bridge** is an explicit action and refuses while work is active, uncertain, or session creation is in progress. CentreHub does not change system sleep settings. Your Mac must remain awake and reachable.

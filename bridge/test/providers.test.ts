@@ -116,7 +116,7 @@ test("Claude uses installed executable, default permissions and same saved sessi
     sdkCalls[0].options.pathToClaudeCodeExecutable,
     "/installed/claude",
   );
-  assert.equal(sdkCalls[0].options.permissionMode, "default");
+  assert.equal(sdkCalls[0].options.permissionMode, undefined);
   assert.equal(sdkCalls[0].options.sessionId, sessionId);
   await provider.run(
     session,
