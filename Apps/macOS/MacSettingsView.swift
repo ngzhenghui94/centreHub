@@ -37,7 +37,7 @@ struct MacSettingsView: View {
                     ForEach(hub.projects) { project in
                         LabeledContent(project.name) { Text(project.path ?? "").font(.caption).textSelection(.enabled) }
                     }
-                    Button("Add project folder…") { chooseProject() }.disabled(!hub.online)
+                    Button("Add project folder…") { hub.chooseProject() }.disabled(!hub.online)
                     Text("Only projects added here appear on paired devices. Provider sandbox and approval rules still apply.").font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Pair a phone") {
@@ -90,15 +90,6 @@ struct MacSettingsView: View {
             if panel.runModal() == .OK, let url = panel.url { value.wrappedValue = url.path }
         } }
     }
-    private func chooseProject() {
-        let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.prompt = "Allow project"
-        if panel.runModal() == .OK, let url = panel.url {
-            Task { await hub.run {
-                let _: HubProject = try await hub.api!.request("v1/projects", method: "POST", body: ["name": url.lastPathComponent, "path": url.path])
-                await hub.refresh(includeStatus: true)
-            } }
-        }
-    }
     private func loadDevices() async {
         guard hub.online, let api = hub.api else { return }
         do {
@@ -106,5 +97,18 @@ struct MacSettingsView: View {
             let list: DeviceList = try await api.request("v1/devices")
             requests = pending.requests; devices = list.devices
         } catch { companion.error = error.localizedDescription }
+    }
+}
+
+extension HubStore {
+    // Mac-only: phones can't enroll folders, so shared views call this behind #if os(macOS).
+    func chooseProject() {
+        let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.prompt = "Allow project"
+        if panel.runModal() == .OK, let url = panel.url {
+            Task { await run {
+                let _: HubProject = try await api!.request("v1/projects", method: "POST", body: ["name": url.lastPathComponent, "path": url.path])
+                await refresh(includeStatus: true)
+            } }
+        }
     }
 }

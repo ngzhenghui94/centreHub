@@ -77,6 +77,13 @@ struct NewConversationView: View {
                         Text("Choose a project").tag("")
                         ForEach(hub.projects.filter { $0.id == project || projectSearch.isEmpty || $0.name.localizedCaseInsensitiveContains(projectSearch) }) { Text($0.name).tag($0.id) }
                     }
+                    #if os(macOS)
+                    Button("Add project folder…") { hub.chooseProject() }.disabled(!hub.online)
+                    #else
+                    if hub.projects.isEmpty {
+                        Label("No projects yet. On your Mac, choose Add project folder in New conversation. It appears here automatically.", systemImage: "folder.badge.plus").foregroundStyle(.secondary)
+                    }
+                    #endif
                     Picker("Assistant", selection: $provider) { Text("Codex").tag("codex"); Text("Claude").tag("claude") }
                     Picker("Model", selection: $model) {
                         Text("Provider default").tag("")
